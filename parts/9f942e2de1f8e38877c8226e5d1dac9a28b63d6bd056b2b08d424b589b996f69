@@ -1,0 +1,174 @@
+// The browser half of FForgeWebSession. A star: every guest has one WebRTC connection to the host.
+// PeerJS introduces the two sides by room code; after that, the game's bytes go straight between the phones.
+(() => {
+  "use strict";
+  const base = document.currentScript.src;
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no I, L, O, 0 or 1
+  const prefix = "forged-in-steel-v1-";
+  const CONNECTED = 1, FAILED = 2, JOINED = 3, LEFT = 4, MESSAGE = 5, CLOSED = 6;
+  const CHUNK = 16000, SILENT = 15000, BUSY = 48 * 1024, HOPELESS = 4 * 1024 * 1024;
+  let live = null, library = null;
+
+  function loadLibrary() {
+    if (window.Peer) return Promise.resolve();
+    return library || (library = new Promise((resolve, reject) => {
+      const tag = document.createElement("script");
+      tag.src = new URL("peerjs.min.js", base).href;
+      tag.onload = resolve;
+      tag.onerror = () => { library = null; tag.remove(); reject(); };
+      document.head.appendChild(tag);
+    }));
+  }
+  const word = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => alphabet[b % alphabet.length]).join("");
+  const tidy = code => String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+  function open(id, hosting, maxPeers, typed, post) {
+    if (live) close(live.id);
+    const s = live = { id, hosting, maxPeers, post, peer: null, links: new Map(), waiting: new Set(), nextId: 1, up: false, tries: 0, code: "" };
+    if (!hosting) {
+      s.code = tidy(typed);
+      if (s.code.length !== 6) return fail(s, "Room codes have 6 letters and numbers. Check it and try again.");
+    }
+    if (!window.RTCPeerConnection) return fail(s, "This browser cannot play online. Use Chrome or Safari.");
+    s.deadline = setTimeout(() => fail(s, hosting ? "Could not open a room. Check your connection and try again."
+      : "Could not reach that room. Check the code, and ask the host to keep the game on screen."), 25000);
+    s.clock = setInterval(() => tick(s), 2000);
+    loadLibrary().then(() => { if (live === s) register(s); },
+      () => fail(s, "Could not load the online part of the game. Check your connection and try again."));
+  }
+  function register(s) {
+    if (s.hosting) s.code = word(6);
+    const peer = s.peer = new window.Peer(prefix + (s.hosting ? s.code : "guest-" + word(12)), { debug: 0 });
+    const mine = () => live === s && s.peer === peer;
+    peer.on("open", () => {
+      if (!mine() || s.up) return;
+      if (s.hosting) { s.up = true; clearTimeout(s.deadline); s.post(CONNECTED, 0, s.code); }
+      else if (!s.waiting.size) link(s, peer.connect(prefix + s.code, { label: "fis", serialization: "raw", reliable: true }));
+    });
+    peer.on("connection", c => { if (mine() && s.hosting && s.waiting.size < 16) link(s, c); else c.close(); });
+    peer.on("disconnected", () => { if (mine() && !peer.destroyed) setTimeout(() => { if (mine() && peer.disconnected && !peer.destroyed) peer.reconnect(); }, 1500); });
+    peer.on("error", e => {
+      if (!mine()) return;
+      if (e.type === "unavailable-id" && s.hosting && !s.up && ++s.tries < 4) { peer.destroy(); return register(s); }
+      if (s.up) return; // the players' own connections do not need the introduction service
+      if (e.type === "peer-unavailable") return fail(s, "No room has that code. Check it with the host.");
+      if (e.type === "network" || e.type === "server-error" || e.type === "socket-error") return; // retried until the deadline
+      if (e.type === "webrtc" || e.type === "browser-incompatible") fail(s, "Could not connect to that room. Try another network.");
+    });
+  }
+
+  function link(s, connection) {
+    const l = { connection, id: -1, ready: false, dead: false, parts: [], size: 0, heard: Date.now(), born: Date.now(), fast: null };
+    s.waiting.add(l);
+    connection.on("close", () => drop(s, l));
+    connection.on("error", () => drop(s, l));
+    connection.on("open", () => {
+      if (l.dead) return;
+      l.main = connection.dataChannel;
+      l.main.binaryType = "arraybuffer";
+      l.main.addEventListener("message", e => hear(s, l, e.data));
+      try { // positions may be lost on the way: a newer one is already coming
+        l.fast = connection.peerConnection.createDataChannel("fast", { negotiated: true, id: 101, ordered: false, maxRetransmits: 0 });
+        l.fast.binaryType = "arraybuffer";
+        l.fast.addEventListener("message", e => { l.heard = Date.now(); if (l.ready && !l.dead && typeof e.data !== "string") s.post(MESSAGE, l.id, new Uint8Array(e.data)); });
+      } catch { l.fast = null; }
+      if (!s.hosting) say(l, "hello");
+    });
+  }
+  function say(l, text) { try { if (l.main && l.main.readyState === "open") l.main.send(text); } catch { /* the silence timer handles it */ } }
+  function hear(s, l, data) {
+    if (l.dead || live !== s) return;
+    l.heard = Date.now();
+    if (typeof data === "string") {
+      if (data === "hello" && s.hosting && !l.ready) {
+        if (s.links.size >= s.maxPeers - 1) { say(l, "refused:That room is full."); setTimeout(() => drop(s, l), 500); return; }
+        l.id = s.nextId++; l.ready = true;
+        s.waiting.delete(l); s.links.set(l.id, l);
+        say(l, "welcome:" + l.id);
+        s.post(JOINED, l.id, "");
+      } else if (data.startsWith("welcome:") && !s.hosting && !l.ready) {
+        l.id = 0; l.ready = true; s.up = true;
+        s.waiting.delete(l); s.links.set(0, l);
+        clearTimeout(s.deadline);
+        s.post(CONNECTED, Number(data.slice(8)), "");
+      } else if (data.startsWith("refused:") && !s.up) fail(s, data.slice(8, 100));
+      else if (data === "bye") drop(s, l);
+      return;
+    }
+    if (!l.ready) return;
+    const bytes = new Uint8Array(data);
+    if (!bytes.length) return;
+    l.parts.push(bytes.subarray(1)); l.size += bytes.length - 1;
+    if (l.size > 80 * 1024) return drop(s, l);
+    if (bytes[0] === 1) return; // more to come
+    const whole = new Uint8Array(l.size);
+    let at = 0;
+    for (const p of l.parts) { whole.set(p, at); at += p.length; }
+    l.parts = []; l.size = 0;
+    s.post(MESSAGE, l.id, whole);
+  }
+  function drop(s, l) {
+    if (l.dead) return;
+    l.dead = true;
+    s.waiting.delete(l);
+    const known = l.ready && s.links.get(l.id) === l;
+    if (known) s.links.delete(l.id);
+    try { l.connection.close(); } catch { /* already closed */ }
+    if (live !== s) return;
+    if (s.hosting) { if (known) s.post(LEFT, l.id, ""); }
+    else if (s.up) { s.post(CLOSED, 0, "The connection to the host was lost."); close(s.id); }
+    else fail(s, "Could not connect to that room. Check the code and try again.");
+  }
+  function tick(s) {
+    const now = Date.now(), slept = now - (s.ticked || now) > 6000; // the phone was locked: hear the others out first
+    s.ticked = now;
+    for (const l of [...s.links.values(), ...s.waiting]) {
+      if (slept) l.heard = now;
+      if (l.ready) say(l, "ping");
+      if (now - l.heard > (l.ready ? SILENT : 24000)) drop(s, l);
+    }
+  }
+  function send(id, to, bytes, reliable) {
+    const s = live;
+    if (!s || s.id !== id) return;
+    for (const l of [...s.links.values()]) {
+      if (to !== -1 && l.id !== to) continue;
+      const main = l.main;
+      if (!main || main.readyState !== "open") continue;
+      try {
+        if (!reliable && bytes.length <= 1200 && l.fast && l.fast.readyState === "open") {
+          if (l.fast.bufferedAmount < BUSY) l.fast.send(bytes);
+          continue;
+        }
+        if (!reliable && main.bufferedAmount > BUSY) continue;
+        if (main.bufferedAmount > HOPELESS) { drop(s, l); continue; }
+        for (let at = 0; at === 0 || at < bytes.length; at += CHUNK) {
+          const part = bytes.subarray(at, at + CHUNK), out = new Uint8Array(part.length + 1);
+          out[0] = at + CHUNK < bytes.length ? 1 : 0;
+          out.set(part, 1);
+          main.send(out);
+        }
+      } catch { drop(s, l); }
+    }
+  }
+  function fail(s, why) {
+    if (live !== s) return;
+    s.post(FAILED, -1, why);
+    close(s.id);
+  }
+  function close(id) {
+    const s = live;
+    if (!s || s.id !== id) return;
+    live = null;
+    clearTimeout(s.deadline); clearInterval(s.clock);
+    const links = [...s.links.values(), ...s.waiting];
+    for (const l of links) { l.dead = true; say(l, "bye"); }
+    setTimeout(() => { for (const l of links) { try { l.connection.close(); } catch { /* closed */ } } if (s.peer) s.peer.destroy(); }, links.length ? 300 : 0);
+  }
+  addEventListener("pagehide", e => { if (live && !e.persisted) close(live.id); });
+  document.addEventListener("visibilitychange", () => {
+    const s = live;
+    if (!document.hidden && s && s.peer && s.peer.disconnected && !s.peer.destroyed) s.peer.reconnect();
+  });
+  window.FisNet = { open, send, close, get state() { return live && { code: live.code, up: live.up, peers: live.links.size }; } };
+})();

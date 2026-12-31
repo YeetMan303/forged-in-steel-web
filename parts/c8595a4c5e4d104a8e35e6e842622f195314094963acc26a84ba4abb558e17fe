@@ -1,0 +1,11 @@
+[
+  {"url": "Engine/Config/StagedBuild_ForgedInSteel.ini", "size": 3, "sha1": "57218c316b6921e2cd61027a2387edc31a2d9471", "br": 0},
+  {"url": "Engine/Content/Renderer/TessellationTable.bin", "size": 259568, "sha1": "3a3402ca2d3531ab8352c818ea1181288bd78c72", "br": 127058},
+  {"url": "ForgedInSteel/Binaries/Wasm/ForgedInSteel-Wasm-Shipping.js", "size": 279937, "sha1": "68f56b88eb73a5382aee750ea47e157449168dd3", "br": 66397},
+  {"url": "ForgedInSteel/Binaries/Wasm/ForgedInSteel-Wasm-Shipping.wasm", "size": 151836539, "sha1": "27895178e045fda133679f78fd4800936ac04147", "br": 38746807, "code": "efc178862eb197dac3217f5a27749104dd06f756"},
+  {"url": "ForgedInSteel/Content/Paks/ForgedInSteel-Wasm_ASTC.pak", "size": 90779887, "sha1": "f78a158a314018c17027934a87c13bfd92cb0118", "br": 0},
+  {"url": "ForgedInSteel/Content/Paks/ForgedInSteel-Wasm_ASTC.ucas", "size": 24245152, "sha1": "9897f33076469c33ae78c420d432fa242146a1d1", "br": 0},
+  {"url": "ForgedInSteel/Content/Paks/ForgedInSteel-Wasm_ASTC.utoc", "size": 104682, "sha1": "ba74eedb8d0e271e2ad56c3a8917e965ba63c329", "br": 63505},
+  {"url": "ForgedInSteel/Content/Paks/global.ucas", "size": 16, "sha1": "e129f27c5103bc5cc44bcdf0a15e160d445066ff", "br": 0},
+  {"url": "ForgedInSteel/Content/Paks/global.utoc", "size": 206, "sha1": "feefe947075479c18ecefc4229e5e36a5e043313", "br": 0}
+]
