@@ -17,11 +17,11 @@
   },
   {
     "name": "fisnet.js",
-    "len": 8824,
+    "len": 9140,
     "parts": [
-      "9f942e2de1f8e38877c8226e5d1dac9a28b63d6bd056b2b08d424b589b996f69"
+      "a97c26840cb0d7178248ab1926bb1fff082e00a192afd9b4ca8748d214e4b471"
     ],
-    "sha": "9f942e2de1f8e38877c8226e5d1dac9a28b63d6bd056b2b08d424b589b996f69"
+    "sha": "a97c26840cb0d7178248ab1926bb1fff082e00a192afd9b4ca8748d214e4b471"
   },
   {
     "name": "ForgedInSteel/Binaries/Wasm/ForgedInSteel-Wasm-Shipping.js",
